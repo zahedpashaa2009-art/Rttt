@@ -1,0 +1,53 @@
+# Repository path: .github/workflows/build-fitplus.yml
+# Upload FitPlus-*.zip to the repository root. No secrets or signing keys are needed.
+name: build-fitplus
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip the newest FitPlus zip
+        shell: bash
+        run: |
+          zip=$(ls FitPlus*.zip 2>/dev/null | sort -V | tail -1)
+          if [ -z "$zip" ]; then echo "No FitPlus*.zip in the repository root" | tee build-log.txt; exit 1; fi
+          rm -rf FitPlus
+          unzip -q "$zip"
+          test -f FitPlus/settings.gradle.kts
+          echo "Building $zip" | tee build-log.txt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Install Android SDK platform 37.1
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" 2>&1 | tee -a build-log.txt'
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "9.5.0" }
+      - name: Build debug APK
+        shell: bash
+        working-directory: FitPlus
+        run: gradle assembleDebug --stacktrace 2>&1 | tee -a ../build-log.txt
+      - name: Build optimised preview APK
+        if: success()
+        shell: bash
+        working-directory: FitPlus
+        run: gradle assemblePreview --stacktrace 2>&1 | tee -a ../build-log.txt
+      - name: Run unit tests
+        shell: bash
+        working-directory: FitPlus
+        run: gradle testDebugUnitTest --continue --stacktrace 2>&1 | tee -a ../build-log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fitplus-apk, path: FitPlus/app/build/outputs/apk/*/*.apk, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: build-log, path: build-log.txt }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-reports, path: FitPlus/app/build/reports/tests, if-no-files-found: ignore }
